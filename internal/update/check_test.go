@@ -35,7 +35,8 @@ const releases = `[
   {"tag_name": "v0.1.1", "html_url": "https://example.test/v0.1.1"},
   {"tag_name": "v0.1.0", "html_url": "https://example.test/v0.1.0"},
   {"tag_name": "v0.1.0-rc.6", "html_url": "https://example.test/v0.1.0-rc.6", "prerelease": true},
-  {"tag_name": "nightly", "html_url": "https://example.test/nightly"}
+  {"tag_name": "nightly", "html_url": "https://example.test/nightly"},
+  {"tag_name": "v9.0.0+build.1", "html_url": "https://example.test/build"}
 ]`
 
 func TestCheckFollowsTheRunningVersionsChannel(t *testing.T) {
@@ -55,6 +56,9 @@ func TestCheckFollowsTheRunningVersionsChannel(t *testing.T) {
 		}
 		if gotV := versionOf(got); gotV != c.want {
 			t.Errorf("Check from %s = %q, want %q", c.current, gotV, c.want)
+		}
+		if got != nil && got.URL != "https://github.com/naoking158/spareglass/releases/tag/v"+c.want {
+			t.Errorf("Check from %s: URL = %q", c.current, got.URL)
 		}
 	}
 }
@@ -87,6 +91,16 @@ func TestCheckReusesItsAnswerForADay(t *testing.T) {
 		t.Fatalf("GitHub asked %d times after a day, want 2", hits.Load())
 	}
 
+	// A clock set back makes the cached answer look like it comes from the
+	// future: ask again instead of trusting it for days.
+	now = now.Add(-48 * time.Hour)
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 3 {
+		t.Fatalf("GitHub asked %d times after the clock went back, want 3", hits.Load())
+	}
+
 	// After an update the cached answer belongs to the old version.
 	updated := &Checker{Current: "0.1.1", API: srv.URL, CachePath: c.CachePath, Now: c.Now}
 	if updated.Cached() != nil {
@@ -95,7 +109,7 @@ func TestCheckReusesItsAnswerForADay(t *testing.T) {
 	if r, err := updated.Check(context.Background()); err != nil || r != nil {
 		t.Fatalf("Check after updating = %v, %v; want up to date", r, err)
 	}
-	if hits.Load() != 3 {
+	if hits.Load() != 4 {
 		t.Fatalf("the updated version did not ask GitHub again")
 	}
 }
@@ -130,16 +144,26 @@ func TestCheckReportsAnErrorStatus(t *testing.T) {
 	}
 }
 
-func TestCheckable(t *testing.T) {
-	for v, want := range map[string]bool{
-		"0.1.0":                       true,
-		"0.1.0-rc.6":                  true,
-		"dev":                         false,
-		"":                            false,
-		"0.1.0-rc.6-SNAPSHOT-8217173": false,
-	} {
-		if got := Checkable(v); got != want {
-			t.Errorf("Checkable(%q) = %v, want %v", v, got, want)
+func TestEnabled(t *testing.T) {
+	cases := []struct {
+		version string
+		on      bool
+		env     string
+		want    bool
+	}{
+		{"0.1.0", true, "", true},
+		{"0.1.0-rc.6", true, "0", true},
+		{"0.1.0", false, "", false}, // update_check: false or --no-update-check
+		{"0.1.0", true, "1", false}, // SPAREGLASS_NO_UPDATE_CHECK=1
+		{"0.1.0", true, "true", false},
+		{"dev", true, "", false},
+		{"", true, "", false},
+		{"0.1.0-rc.6-SNAPSHOT-8217173", true, "", false},
+	}
+	for _, c := range cases {
+		t.Setenv(DisableEnv, c.env)
+		if got := Enabled(c.version, c.on); got != c.want {
+			t.Errorf("Enabled(%q, %v) with %s=%q = %v, want %v", c.version, c.on, DisableEnv, c.env, got, c.want)
 		}
 	}
 }

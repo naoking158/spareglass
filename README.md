@@ -105,7 +105,7 @@ Flags override the config file (`spareglass config path`).
 | `--bitrate` | `bitrate_kbps` | `12000` | Video bitrate per display (kbps) |
 | `--max-clients` | `max_clients` | `2` | Displays connected at once |
 | `--render-scale` | `render_scale` | `1` | Display size in points vs. the client's CSS pixels (`2` makes everything half as large). On a macOS host, Retina clients get a HiDPI display with twice the pixels |
-| `--no-update-check` | `update_check` | `true` | Look for a newer release (see below) |
+| `--no-update-check` | `update_check` | on | Look for a newer release (see below); the flag or `false` turns it off |
 
 ### Update check
 

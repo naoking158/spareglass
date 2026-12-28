@@ -253,7 +253,7 @@ func watchNetwork(ctx context.Context, log *slog.Logger) func() []netcheck.Probl
 // and snapshot builds, and when the config, a flag or update.DisableEnv
 // turns them off.
 func newUpdateChecker(enabled bool) *update.Checker {
-	if !enabled || !update.Checkable(version) || update.DisabledByEnv() {
+	if !update.Enabled(version, enabled) {
 		return nil
 	}
 	cache, err := config.UpdateCachePath()
@@ -263,9 +263,11 @@ func newUpdateChecker(enabled bool) *update.Checker {
 	return &update.Checker{Current: version, CachePath: cache}
 }
 
-// watchUpdates asks GitHub for a newer release in the background, so
-// starting never waits for the network, and again every day the host stays
-// up. It returns the latest answer, or nil when checks are off.
+// watchUpdates looks for a newer release in the background, so starting
+// never waits for the network. It looks again every hour the host stays up;
+// the checker asks GitHub only when its cached answer is a day old, and a
+// failed check (no network yet, say) is retried within the hour. It returns
+// the latest answer, or nil when checks are off.
 func watchUpdates(ctx context.Context, c *update.Checker, log *slog.Logger) func() *update.Release {
 	if c == nil {
 		return nil
@@ -275,19 +277,18 @@ func watchUpdates(ctx context.Context, c *update.Checker, log *slog.Logger) func
 	go func() {
 		for {
 			r, err := c.Check(ctx)
-			switch {
-			case err != nil:
+			if err != nil {
 				log.Debug("update check failed", "err", err)
-			case r != nil:
-				log.Info("a newer spareglass is available", "version", r.Version, "url", r.URL)
+			} else {
+				if r != nil && (latest.Load() == nil || latest.Load().Version != r.Version) {
+					log.Info("a newer spareglass is available", "version", r.Version, "url", r.URL)
+				}
 				latest.Store(r)
-			default:
-				latest.Store(nil)
 			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(update.CacheTTL):
+			case <-time.After(time.Hour):
 			}
 		}
 	}()

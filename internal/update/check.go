@@ -24,6 +24,9 @@ import (
 // DefaultAPI is the GitHub API URL of spareglass's repository.
 const DefaultAPI = "https://api.github.com/repos/naoking158/spareglass"
 
+// releasePage is where people download a release; the version goes last.
+const releasePage = "https://github.com/naoking158/spareglass/releases/tag/v"
+
 // DisableEnv turns update checks off when set to a non-empty value other than "0".
 const DisableEnv = "SPAREGLASS_NO_UPDATE_CHECK"
 
@@ -34,21 +37,20 @@ const CacheTTL = 24 * time.Hour
 type Release struct {
 	// Version has no leading "v", like the running version ("0.1.0").
 	Version string `json:"version"`
-	// URL is the release's page on GitHub.
+	// URL is the release's page on GitHub, built from Version.
 	URL        string `json:"url"`
 	Prerelease bool   `json:"prerelease"`
 }
 
-// Checkable reports whether version is a release build that should look for
-// updates: development ("dev") and snapshot builds should not.
-func Checkable(version string) bool {
-	return semver.IsValid("v"+version) && !strings.Contains(version, "SNAPSHOT")
-}
-
-// DisabledByEnv reports whether DisableEnv turns checks off.
-func DisabledByEnv() bool {
+// Enabled reports whether a host running version should look for updates.
+// Development ("dev") and snapshot builds never do; otherwise on says
+// whether the config and flags allow it, and DisableEnv can still turn it off.
+func Enabled(version string, on bool) bool {
+	if !semver.IsValid("v"+version) || strings.Contains(version, "SNAPSHOT") || !on {
+		return false
+	}
 	v := os.Getenv(DisableEnv)
-	return v != "" && v != "0"
+	return v == "" || v == "0"
 }
 
 // Checker looks for a release newer than Current.
@@ -86,6 +88,7 @@ func (c *Checker) Cached() *Release {
 // Check returns the newest release that is newer than Current, or nil when
 // Current is up to date. It reuses an answer younger than CacheTTL.
 func (c *Checker) Check(ctx context.Context) (*Release, error) {
+	// A check time in the future (the clock went back) counts as stale.
 	if cf, ok := c.readCache(); ok && c.now().Sub(cf.CheckedAt) < CacheTTL && !cf.CheckedAt.After(c.now()) {
 		return c.newer(cf.Latest), nil
 	}
@@ -106,7 +109,6 @@ func (c *Checker) newer(r *Release) *Release {
 
 type apiRelease struct {
 	TagName    string `json:"tag_name"`
-	HTMLURL    string `json:"html_url"`
 	Draft      bool   `json:"draft"`
 	Prerelease bool   `json:"prerelease"`
 }
@@ -117,7 +119,7 @@ func (c *Checker) fetch(ctx context.Context) (*Release, error) {
 	if api == "" {
 		api = DefaultAPI
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(api, "/")+"/releases?per_page=10", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(api, "/")+"/releases?per_page=100", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +150,7 @@ func (c *Checker) fetch(ctx context.Context) (*Release, error) {
 			continue
 		}
 		if best == nil || semver.Compare(v, "v"+best.Version) > 0 {
-			best = &Release{Version: strings.TrimPrefix(v, "v"), URL: r.HTMLURL, Prerelease: r.Prerelease}
+			best = &Release{Version: strings.TrimPrefix(v, "v"), URL: releasePage + strings.TrimPrefix(v, "v"), Prerelease: r.Prerelease}
 		}
 	}
 	return best, nil
@@ -181,11 +183,18 @@ func (c *Checker) writeCache(cf cacheFile) {
 	if err := os.MkdirAll(filepath.Dir(c.CachePath), 0o755); err != nil {
 		return
 	}
-	tmp := c.CachePath + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(c.CachePath), "update-*.tmp")
+	if err != nil {
 		return
 	}
-	if err := os.Rename(tmp, c.CachePath); err != nil {
-		_ = os.Remove(tmp)
+	_, err = f.Write(append(b, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), c.CachePath)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
 	}
 }

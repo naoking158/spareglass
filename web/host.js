@@ -258,7 +258,7 @@ function renderUpdate(rel) {
   $("update").hidden = !rel;
   if (!rel) return;
   $("update-text").textContent = t.updateAvailable(rel.version);
-  $("update-link").href = /^https:\/\//.test(rel.url) ? rel.url : "https://github.com/naoking158/spareglass/releases";
+  $("update-link").href = rel.url;
 }
 
 function renderDisplays(list) {
