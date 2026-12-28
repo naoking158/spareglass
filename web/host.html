@@ -15,8 +15,13 @@
 
     <div id="update" class="notice attention update" role="status" hidden>
       <p id="update-text"></p>
-      <p data-t="updateHow"></p>
-      <p><a id="update-link" target="_blank" rel="noopener noreferrer" data-t="updateLink"></a></p>
+      <p id="update-how" data-t="updateHow"></p>
+      <p id="update-self-how" data-t="updateSelfHow" hidden></p>
+      <p id="update-status" hidden></p>
+      <div class="actions">
+        <button id="update-now" type="button" hidden></button>
+        <a id="update-link" target="_blank" rel="noopener noreferrer"></a>
+      </div>
     </div>
 
     <p id="problem" class="notice error" hidden></p>

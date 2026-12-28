@@ -30,6 +30,13 @@ jobs:
       - run: go test -run TestCameUp .
         working-directory: internal/virtualdisplay
       - run: go build ./cmd/spareglass
+      # Builds 0.0.1 and 0.0.2, serves 0.0.2 from a fake GitHub and updates a
+      # running 0.0.1 host through its host page API.
+      - name: Self-update end to end
+        if: runner.os != 'Linux'
+        env:
+          SPAREGLASS_UPDATE_E2E: "1"
+        run: go test -count=1 -run TestSelfUpdate -v ./cmd/spareglass
 
   zizmor:
     runs-on: ubuntu-latest

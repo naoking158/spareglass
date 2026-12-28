@@ -6,12 +6,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 
 	"github.com/naoking158/spareglass/internal/config"
 	"github.com/naoking158/spareglass/internal/media"
 	"github.com/naoking158/spareglass/internal/netcheck"
+	"github.com/naoking158/spareglass/internal/update"
 	"github.com/naoking158/spareglass/internal/vdisplay"
 )
 
@@ -71,7 +73,33 @@ func Run(w io.Writer, version string, p vdisplay.Provider) error {
 	if p, err := config.Path(); err == nil {
 		fmt.Fprintf(w, "Config file:      %s\n", p)
 	}
+	leftoverUpdate(w)
 	return nil
+}
+
+// leftoverUpdate explains how to go back when an update kept the previous
+// version's files: the new version removes them once it is listening, so
+// they remain only if it has not started since.
+func leftoverUpdate(w io.Writer) {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	dir := filepath.Dir(exe)
+	prev := update.Leftover(dir)
+	if prev == "" {
+		return
+	}
+	fmt.Fprintf(w, "Update:           the previous version's files are still in %s:\n", prev)
+	fmt.Fprintln(w, "                  this version has not started since it was installed.")
+	fmt.Fprintln(w, "                  If it does not start or work, quit spareglass and move every file in that")
+	fmt.Fprintf(w, "                  folder back into %s, replacing the new ones.\n", dir)
+	if runtime.GOOS == "darwin" {
+		fmt.Fprintln(w, "                  (Finder hides folders whose names start with a dot; press Cmd+Shift+. to show them.)")
+	}
 }
 
 func osVersion() string {

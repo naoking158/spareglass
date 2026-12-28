@@ -8,11 +8,13 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +29,12 @@ const DefaultAPI = "https://api.github.com/repos/naoking158/spareglass"
 // releasePage is where people download a release; the version goes last.
 const releasePage = "https://github.com/naoking158/spareglass/releases/tag/v"
 
+// releaseDownload is where release files are, followed by v<version>/<name>.
+const releaseDownload = "https://github.com/naoking158/spareglass/releases/download/v"
+
+// APIEnv replaces DefaultAPI; tests point it at a fake GitHub.
+const APIEnv = "SPAREGLASS_UPDATE_API"
+
 // DisableEnv turns update checks off when set to a non-empty value other than "0".
 const DisableEnv = "SPAREGLASS_NO_UPDATE_CHECK"
 
@@ -38,8 +46,18 @@ type Release struct {
 	// Version has no leading "v", like the running version ("0.1.0").
 	Version string `json:"version"`
 	// URL is the release's page on GitHub, built from Version.
-	URL        string `json:"url"`
-	Prerelease bool   `json:"prerelease"`
+	URL        string  `json:"url"`
+	Prerelease bool    `json:"prerelease"`
+	Assets     []Asset `json:"assets,omitempty"`
+}
+
+// Asset is a file attached to a release.
+type Asset struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	Size int64  `json:"size"`
+	// Digest is GitHub's "sha256:<hex>" of the file, when it reports one.
+	Digest string `json:"digest,omitempty"`
 }
 
 // Enabled reports whether a host running version should look for updates.
@@ -100,31 +118,49 @@ func (c *Checker) Check(ctx context.Context) (*Release, error) {
 	return c.newer(latest), nil
 }
 
-// newer returns r if it is newer than Current. The URL is always built from
-// the version (invalid versions never compare as newer), so neither the
-// network nor the cache file decides where the page links to.
+// newer returns r if it is newer than Current. The URLs are built from the
+// version (invalid versions never compare as newer) and the file names, so
+// neither the network nor the cache file decides where the page links to or
+// where an update downloads from. Only a fake GitHub (APIEnv, for tests)
+// serves its own files.
 func (c *Checker) newer(r *Release) *Release {
 	if r == nil || semver.Compare("v"+r.Version, "v"+c.Current) <= 0 {
 		return nil
 	}
 	out := *r
 	out.URL = releasePage + r.Version
+	if c.api() == DefaultAPI {
+		out.Assets = make([]Asset, len(r.Assets))
+		for i, a := range r.Assets {
+			a.URL = releaseDownload + r.Version + "/" + url.PathEscape(a.Name)
+			out.Assets[i] = a
+		}
+	}
 	return &out
 }
 
+func (c *Checker) api() string {
+	if c.API != "" {
+		return c.API
+	}
+	return cmp.Or(os.Getenv(APIEnv), DefaultAPI)
+}
+
 type apiRelease struct {
-	TagName    string `json:"tag_name"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
+	TagName string `json:"tag_name"`
+	Assets  []struct {
+		Name               string `json:"name"`
+		BrowserDownloadURL string `json:"browser_download_url"`
+		Size               int64  `json:"size"`
+		Digest             string `json:"digest"`
+	} `json:"assets"`
+	Draft      bool `json:"draft"`
+	Prerelease bool `json:"prerelease"`
 }
 
 // fetch returns the newest release on Current's channel, or nil if none.
 func (c *Checker) fetch(ctx context.Context) (*Release, error) {
-	api := c.API
-	if api == "" {
-		api = DefaultAPI
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(api, "/")+"/releases?per_page=100", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(c.api(), "/")+"/releases?per_page=100", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -156,6 +192,9 @@ func (c *Checker) fetch(ctx context.Context) (*Release, error) {
 		}
 		if best == nil || semver.Compare(v, "v"+best.Version) > 0 {
 			best = &Release{Version: strings.TrimPrefix(v, "v"), URL: releasePage + strings.TrimPrefix(v, "v"), Prerelease: r.Prerelease}
+			for _, a := range r.Assets {
+				best.Assets = append(best.Assets, Asset{Name: a.Name, URL: a.BrowserDownloadURL, Size: a.Size, Digest: a.Digest})
+			}
 		}
 	}
 	return best, nil

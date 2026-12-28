@@ -121,6 +121,23 @@ snapshot builds never check.
 Turn it off with any of: `SPAREGLASS_NO_UPDATE_CHECK=1` in the environment,
 `"update_check": false` in the config file, or `--no-update-check`.
 
+On macOS and Windows, a copy started from an extracted release folder (the
+one with `HOW-TO-USE.txt`) that it can write to updates itself: **Update and
+restart** on the host page downloads the release zip from the repository's
+releases, checks it against the release's `checksums.txt` (and GitHub's
+digest of the file when it reports one), replaces the files in the folder
+while the host keeps running, and then restarts spareglass with the same
+arguments (a new host page tab opens). If any step fails, the files are put
+back and the host page says why (and where the previous files are, if some
+could not be put back). The replaced files wait in
+`.spareglass-previous` in that folder until the new version is listening; if
+it never gets that far, `spareglass doctor` explains how to move them back.
+Other copies (source builds, Linux, folders it cannot write to, package
+managers) get a link to the download page instead. On Windows, a host
+started from a command prompt (rather than by double-clicking) keeps
+running in that window after the update, but the prompt comes back as if it
+had stopped.
+
 ## Security
 
 Only browsers you approve on the host page (or in the host terminal) can

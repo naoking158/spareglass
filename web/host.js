@@ -36,7 +36,16 @@ const TEXT = {
     titlePending: (n) => `(${n}) spareglass`,
     updateAvailable: (v) => `A new version of spareglass (${v}) is available.`,
     updateHow: "Download the zip for this computer, extract it, and start spareglass from the new folder. Your allowed devices and settings are kept.",
+    updateSelfHow: "Updating takes a moment: spareglass downloads the new version, restarts and opens this page again in a new tab. Connected displays reconnect after the restart. Your allowed devices and settings are kept.",
     updateLink: "Open the download page",
+    updateNotes: "What's new",
+    updateNow: "Update and restart",
+    updateRetry: "Try again",
+    updateConfirm: (v) => `Update spareglass to ${v} and restart? Connected displays disconnect for a moment.`,
+    updateDownloading: (pct) => `Downloading… ${pct}%`,
+    updateRestarting: "Restarting with the new version…",
+    updateFailed: (err) => `The update did not work, and this version keeps running: ${err}`,
+    updated: (v) => `spareglass ${v} is installed and restarting; it opens in a new tab. You can close this tab. If no new tab opens, look at the spareglass window.`,
     helpTitle: "If the other device cannot connect",
     help: {
       refused: {
@@ -109,7 +118,16 @@ const TEXT = {
     titlePending: (n) => `(${n}) spareglass`,
     updateAvailable: (v) => `新しいバージョンの spareglass（${v}）があります。`,
     updateHow: "このパソコン用の zip をダウンロードして展開し、新しいフォルダの spareglass を起動してください。許可した機器と設定はそのまま引き継がれます。",
+    updateSelfHow: "新しいバージョンをダウンロードして spareglass を再起動し、このページを新しいタブで開き直します。接続中の画面は再起動のあと、もう一度つなぎます。許可した機器と設定はそのまま引き継がれます。",
     updateLink: "ダウンロードページを開く",
+    updateNotes: "変更内容",
+    updateNow: "更新して再起動",
+    updateRetry: "もう一度試す",
+    updateConfirm: (v) => `spareglass を ${v} に更新して再起動しますか? 接続中の画面は一度切れます。`,
+    updateDownloading: (pct) => `ダウンロードしています… ${pct}%`,
+    updateRestarting: "新しいバージョンで再起動しています…",
+    updateFailed: (err) => `更新できませんでした。今のバージョンのまま動いています: ${err}`,
+    updated: (v) => `spareglass を ${v} に更新し、再起動しています。新しいタブで開き直すので、このタブは閉じてかまいません。新しいタブが開かないときは、spareglass のウィンドウを確認してください。`,
     helpTitle: "つながらないときは",
     help: {
       refused: {
@@ -175,7 +193,8 @@ async function api(method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) throw new Error(`${method} ${path}: ${res.status}`);
-  return res.status === 204 ? null : res.json();
+  const text = await res.text(); // 202 and 204 have no body
+  return text ? JSON.parse(text) : null;
 }
 
 function el(tag, attrs = {}, ...children) {
@@ -253,13 +272,45 @@ function renderNetwork(list) {
   $("network-problems").replaceChildren(...items.map((p) => el("li", {}, t.network[p.code](p.network || ""))));
 }
 
+// restartingTo is the version spareglass is restarting into, once the
+// update has been downloaded: losing the host then means it worked.
+let restartingTo = "";
+
 function renderUpdate(rel) {
   if (!changed("update", rel)) return;
   $("update").hidden = !rel;
   if (!rel) return;
+  const st = rel.status || {};
   $("update-text").textContent = t.updateAvailable(rel.version);
+  $("update-how").hidden = rel.self;
+  $("update-self-how").hidden = !rel.self;
   $("update-link").href = /^https:\/\/github\.com\//.test(rel.url) ? rel.url : "https://github.com/naoking158/spareglass/releases";
+  $("update-link").textContent = rel.self ? t.updateNotes : t.updateLink;
+
+  const busy = st.state === "downloading" || st.state === "restarting";
+  const button = $("update-now");
+  button.hidden = !rel.self;
+  button.disabled = busy;
+  button.textContent = st.state === "failed" ? t.updateRetry : t.updateNow;
+  button.dataset.version = rel.version;
+
+  const status = $("update-status");
+  status.hidden = !st.state;
+  status.classList.toggle("error", st.state === "failed");
+  if (st.state === "downloading") status.textContent = t.updateDownloading(st.total ? Math.floor((100 * st.done) / st.total) : 0);
+  else if (st.state === "restarting") status.textContent = t.updateRestarting;
+  else if (st.state === "failed") status.textContent = t.updateFailed(st.error || "");
+  restartingTo = st.state === "restarting" ? rel.version : "";
 }
+
+$("update-now").addEventListener("click", () => {
+  const v = $("update-now").dataset.version;
+  if (!confirm(t.updateConfirm(v))) return;
+  act($("update-now"), async () => {
+    await api("POST", "/api/update", { version: v });
+    delete shown.update; // redraw even if the status looks the same as before
+  });
+});
 
 function renderDisplays(list) {
   if (!changed("displays", list)) return;
@@ -290,6 +341,7 @@ async function refresh() {
   } catch (e) {
     if (gone) return;
     if (/: 403$/.test(e.message)) return showGone(t.noToken);
+    if (restartingTo) return showGone(t.updated(restartingTo));
     if (++failures >= maxFailures) return showGone(t.lost);
     timer = setTimeout(refresh, 1000);
     return;

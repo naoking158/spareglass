@@ -108,6 +108,9 @@ p { margin: 0 0 0.5rem; }
 .notice.attention li + li { margin-top: 0.5rem; }
 .notice.update { padding-left: 1rem; }
 .notice.update p { margin: 0.25rem 0; }
+#update-status { overflow-wrap: anywhere; }
+#update-status.error { color: var(--error); }
+.notice.update .actions { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-top: 0.5rem; }
 
 button {
   font: inherit;
