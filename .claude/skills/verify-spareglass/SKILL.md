@@ -35,6 +35,8 @@ $SG up --real          # real capture of the virtual display
 
 Ready means: `sg doctor` passes and `sg open` shows the page title `spareglass · display 1`.
 
+`SG_VERSION=0.1.0-rc.5 $SG up` builds the binary with that release version (plain builds are `dev`, which never check GitHub for updates); `SG_SERVE_ARGS` appends serve flags, and `SPAREGLASS_NO_UPDATE_CHECK` is passed through to the host.
+
 Pick the mode by what changed:
 
 | Changed code | Mode | What it proves |

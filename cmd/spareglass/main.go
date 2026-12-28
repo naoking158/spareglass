@@ -29,6 +29,7 @@ import (
 	"github.com/naoking158/spareglass/internal/netutil"
 	"github.com/naoking158/spareglass/internal/pairing"
 	"github.com/naoking158/spareglass/internal/server"
+	"github.com/naoking158/spareglass/internal/update"
 	"github.com/naoking158/spareglass/internal/vdisplay"
 )
 
@@ -106,6 +107,7 @@ func runServe(args []string) error {
 	verbose := fs.Bool("v", false, "verbose logging")
 	testPattern := fs.Bool("test-pattern", false, "stream ffmpeg's test pattern instead of the virtual display (to check the browser side)")
 	noOpen := fs.Bool("no-open", false, "do not open the host page in the default browser")
+	noUpdateCheck := fs.Bool("no-update-check", false, "do not ask GitHub whether a newer release is out (also: update_check in the config, "+update.DisableEnv+"=1)")
 	_ = fs.Parse(args)
 
 	if err := cfg.Validate(); err != nil {
@@ -177,6 +179,7 @@ func runServe(args []string) error {
 	})
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
+	checker := newUpdateChecker(cfg.UpdateCheck && !*noUpdateCheck)
 	port := ln.Addr().(*net.TCPAddr).Port
 	token := randomToken()
 	hostSrv := &http.Server{Handler: srv.HostHandler(server.HostOptions{
@@ -185,6 +188,7 @@ func runServe(args []string) error {
 		DisplayProblem:  displayProblem,
 		NetworkProblems: watchNetwork(ctx, log),
 		Stop:            quit,
+		Update:          watchUpdates(ctx, checker, log),
 	}), ReadHeaderTimeout: 10 * time.Second}
 
 	errCh := make(chan error, 2)
@@ -193,6 +197,11 @@ func runServe(args []string) error {
 
 	hostURL := fmt.Sprintf("http://127.0.0.1:%d/#%s", hostLn.Addr().(*net.TCPAddr).Port, token)
 	printBanner(port, netutil.LANURLs(port, "/1"), cfg.MaxClients, len(store.List()), path, hostURL)
+	if checker != nil {
+		if r := checker.Cached(); r != nil {
+			fmt.Printf("Update available: spareglass %s (this is %s). See the host page or %s\n\n", r.Version, version, r.URL)
+		}
+	}
 	if !*noOpen {
 		if err := openBrowser(hostURL); err != nil {
 			log.Warn("could not open the host page; open it yourself", "url", hostURL, "err", err)
@@ -238,6 +247,51 @@ func watchNetwork(ctx context.Context, log *slog.Logger) func() []netcheck.Probl
 		}
 	}()
 	return func() []netcheck.Problem { return *latest.Load() }
+}
+
+// newUpdateChecker returns nil when update checks are off: in development
+// and snapshot builds, and when the config, a flag or update.DisableEnv
+// turns them off.
+func newUpdateChecker(enabled bool) *update.Checker {
+	if !enabled || !update.Checkable(version) || update.DisabledByEnv() {
+		return nil
+	}
+	cache, err := config.UpdateCachePath()
+	if err != nil {
+		return nil
+	}
+	return &update.Checker{Current: version, CachePath: cache}
+}
+
+// watchUpdates asks GitHub for a newer release in the background, so
+// starting never waits for the network, and again every day the host stays
+// up. It returns the latest answer, or nil when checks are off.
+func watchUpdates(ctx context.Context, c *update.Checker, log *slog.Logger) func() *update.Release {
+	if c == nil {
+		return nil
+	}
+	var latest atomic.Pointer[update.Release]
+	latest.Store(c.Cached())
+	go func() {
+		for {
+			r, err := c.Check(ctx)
+			switch {
+			case err != nil:
+				log.Debug("update check failed", "err", err)
+			case r != nil:
+				log.Info("a newer spareglass is available", "version", r.Version, "url", r.URL)
+				latest.Store(r)
+			default:
+				latest.Store(nil)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(update.CacheTTL):
+			}
+		}
+	}()
+	return latest.Load
 }
 
 func randomToken() string {

@@ -34,6 +34,9 @@ const TEXT = {
     noToken: "Open this page from the address spareglass shows when it starts.",
     failed: "That did not work. Try again.",
     titlePending: (n) => `(${n}) spareglass`,
+    updateAvailable: (v) => `A new version of spareglass (${v}) is available.`,
+    updateHow: "Download the zip for this computer, extract it, and start spareglass from the new folder. Your allowed devices and settings are kept.",
+    updateLink: "Open the download page",
     helpTitle: "If the other device cannot connect",
     help: {
       refused: {
@@ -104,6 +107,9 @@ const TEXT = {
     noToken: "spareglass を起動したときに開いたページから使ってください。",
     failed: "うまくいきませんでした。もう一度試してください。",
     titlePending: (n) => `(${n}) spareglass`,
+    updateAvailable: (v) => `新しいバージョンの spareglass（${v}）があります。`,
+    updateHow: "このパソコン用の zip をダウンロードして展開し、新しいフォルダの spareglass を起動してください。許可した機器と設定はそのまま引き継がれます。",
+    updateLink: "ダウンロードページを開く",
     helpTitle: "つながらないときは",
     help: {
       refused: {
@@ -247,6 +253,14 @@ function renderNetwork(list) {
   $("network-problems").replaceChildren(...items.map((p) => el("li", {}, t.network[p.code](p.network || ""))));
 }
 
+function renderUpdate(rel) {
+  if (!changed("update", rel)) return;
+  $("update").hidden = !rel;
+  if (!rel) return;
+  $("update-text").textContent = t.updateAvailable(rel.version);
+  $("update-link").href = /^https:\/\//.test(rel.url) ? rel.url : "https://github.com/naoking158/spareglass/releases";
+}
+
 function renderDisplays(list) {
   if (!changed("displays", list)) return;
   $("displays-empty").hidden = list.length > 0;
@@ -287,6 +301,7 @@ async function refresh() {
   renderPending(st.pending);
   renderURLs(st.urls);
   renderNetwork(st.network_problems || []);
+  renderUpdate(st.update || null);
   renderDisplays(st.displays);
   renderDevices(st.devices);
   timer = setTimeout(refresh, 1000);

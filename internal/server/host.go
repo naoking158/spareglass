@@ -14,6 +14,7 @@ import (
 
 	"github.com/naoking158/spareglass/internal/netcheck"
 	"github.com/naoking158/spareglass/internal/pairing"
+	"github.com/naoking158/spareglass/internal/update"
 	"github.com/naoking158/spareglass/web"
 )
 
@@ -36,6 +37,9 @@ type HostOptions struct {
 	NetworkProblems func() []netcheck.Problem
 	// Stop shuts the host down, like Ctrl+C. Required.
 	Stop func()
+	// Update returns a newer release, or nil when there is none or it is not
+	// known yet. It is called on every state request. Optional.
+	Update func() *update.Release
 }
 
 type hostState struct {
@@ -45,6 +49,7 @@ type hostState struct {
 	Pending        []hostPending      `json:"pending"`
 	Devices        []hostDevice       `json:"devices"`
 	Displays       []DisplayStatus    `json:"displays"`
+	Update         *update.Release    `json:"update,omitempty"`
 }
 
 type hostPending struct {
@@ -146,6 +151,9 @@ func (s *Server) hostState(o HostOptions) hostState {
 	st := hostState{URLs: o.URLs(), DisplayProblem: o.DisplayProblem, Network: []netcheck.Problem{}, Pending: []hostPending{}, Devices: []hostDevice{}, Displays: s.sessions.Displays()}
 	if o.NetworkProblems != nil {
 		st.Network = append(st.Network, o.NetworkProblems()...)
+	}
+	if o.Update != nil {
+		st.Update = o.Update()
 	}
 	for _, r := range s.opts.Pairer.Pending() {
 		st.Pending = append(st.Pending, hostPending{ID: r.ID, Code: r.Code, Name: r.Name, Addr: r.Addr, Slot: r.Slot, Expires: r.Created.Add(pairing.RequestTTL)})

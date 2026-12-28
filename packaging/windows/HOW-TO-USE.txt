@@ -120,4 +120,15 @@ spareglass のページの「spareglass を終了する」を押します。
   ドライバはそのまま使えます。
 - 同時に使える 2 枚目の画面は 1 台までです。
 
+新しいバージョンの確認
+----------------------
+spareglass は起動すると、新しいバージョンが出ていないかを GitHub に問い合わせます
+(1 日 1 回まで。このとき GitHub にはこのパソコンの IP アドレスと spareglass の
+バージョンが伝わります)。新しいバージョンがあると、spareglass のページの上に
+お知らせが出ます。
+問い合わせを止めたいときは、設定ファイル (%AppData%\spareglass\config.json) に
+{"update_check": false} と書きます (ファイルがすでにあるときは、その中に
+"update_check": false を足します)。環境変数 SPAREGLASS_NO_UPDATE_CHECK=1 を
+設定するか、--no-update-check を付けて起動しても止まります。
+
 同梱の ffmpeg.exe は LGPL で配布されています (ffmpeg-LICENSE.txt)。

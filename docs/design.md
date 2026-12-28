@@ -98,6 +98,14 @@ Host (Go 単一バイナリ)
   API は起動ごとの乱数トークンを `X-Spareglass-Token` ヘッダで要求する。トークンは URL の `#` 以降に載せ、HTTP リクエストのログや Referer に出さない。
 - 再び開くときは、ターミナルに出る `Host page` の URL を `#` 以降まで含めて使う。
 
+### 更新の確認（internal/update）
+
+- リリース版は起動後にバックグラウンドで GitHub Releases API（`/releases?per_page=10`、未認証で 60 回/時）に新しい版を問い合わせ、
+  答えを設定ディレクトリの `update.json` に 24 時間キャッシュする。起動はネットワークを待たない。動き続けるホストは 1 日ごとに問い合わせ直す。
+- 動いている版が prerelease なら prerelease も対象にし、正式版なら正式版だけを対象にする（`/releases/latest` は prerelease を返さない）。
+- 新しい版があれば host page に帯を出し、ターミナルにもキャッシュ済みの答えで 1 行出す。
+- dev / SNAPSHOT 版は問い合わせない。`SPAREGLASS_NO_UPDATE_CHECK=1`、設定の `update_check: false`、`--no-update-check` で止める。
+
 ## 制御メッセージ（DataChannel "control"）
 
 Client → Host

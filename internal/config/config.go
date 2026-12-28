@@ -35,6 +35,9 @@ type Config struct {
 	// NoHiDPI gives every client a display with one pixel per point, even
 	// a Retina one that would get a HiDPI display: lower latency, softer text.
 	NoHiDPI bool `json:"no_hidpi"`
+	// UpdateCheck asks GitHub once a day whether a newer release is out and
+	// shows it on the host page. Release builds only.
+	UpdateCheck bool `json:"update_check"`
 }
 
 // Default returns the built-in defaults.
@@ -44,6 +47,7 @@ func Default() Config {
 		BitrateKbps: 12000,
 		MaxClients:  2,
 		RenderScale: 1,
+		UpdateCheck: true,
 	}
 }
 
@@ -78,6 +82,15 @@ func Path() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "config.json"), nil
+}
+
+// UpdateCachePath returns where the last update check's answer is kept.
+func UpdateCachePath() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "update.json"), nil
 }
 
 // DevicesPath returns where approved devices are stored.

@@ -1,0 +1,191 @@
+// Package update finds out whether a newer spareglass release is published
+// on GitHub.
+//
+// A check asks the GitHub Releases API at most once a day per computer (the
+// answer is cached in the config directory), so it stays far below the
+// unauthenticated limit of 60 requests an hour. A host running a prerelease
+// is offered prereleases too; one running a stable release only stable ones.
+package update
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/mod/semver"
+)
+
+// DefaultAPI is the GitHub API URL of spareglass's repository.
+const DefaultAPI = "https://api.github.com/repos/naoking158/spareglass"
+
+// DisableEnv turns update checks off when set to a non-empty value other than "0".
+const DisableEnv = "SPAREGLASS_NO_UPDATE_CHECK"
+
+// CacheTTL is how long a check's answer is reused.
+const CacheTTL = 24 * time.Hour
+
+// Release is a published release newer than the running version.
+type Release struct {
+	// Version has no leading "v", like the running version ("0.1.0").
+	Version string `json:"version"`
+	// URL is the release's page on GitHub.
+	URL        string `json:"url"`
+	Prerelease bool   `json:"prerelease"`
+}
+
+// Checkable reports whether version is a release build that should look for
+// updates: development ("dev") and snapshot builds should not.
+func Checkable(version string) bool {
+	return semver.IsValid("v"+version) && !strings.Contains(version, "SNAPSHOT")
+}
+
+// DisabledByEnv reports whether DisableEnv turns checks off.
+func DisabledByEnv() bool {
+	v := os.Getenv(DisableEnv)
+	return v != "" && v != "0"
+}
+
+// Checker looks for a release newer than Current.
+type Checker struct {
+	// Current is the running version, e.g. "0.1.0-rc.6". It must be Checkable.
+	Current string
+	// API is the repository's API URL; DefaultAPI when empty.
+	API string
+	// CachePath is where the last answer is kept; no cache when empty.
+	CachePath string
+	// Client defaults to a client with a 10-second timeout.
+	Client *http.Client
+	// Now defaults to time.Now.
+	Now func() time.Time
+}
+
+type cacheFile struct {
+	CheckedAt time.Time `json:"checked_at"`
+	// Current is the version that checked: the answer depends on it.
+	Current string   `json:"current"`
+	Latest  *Release `json:"latest,omitempty"`
+}
+
+// Cached returns the newer release from a cached answer, without touching
+// the network. It returns nil when there is none or the cache belongs to
+// another version.
+func (c *Checker) Cached() *Release {
+	cf, ok := c.readCache()
+	if !ok {
+		return nil
+	}
+	return c.newer(cf.Latest)
+}
+
+// Check returns the newest release that is newer than Current, or nil when
+// Current is up to date. It reuses an answer younger than CacheTTL.
+func (c *Checker) Check(ctx context.Context) (*Release, error) {
+	if cf, ok := c.readCache(); ok && c.now().Sub(cf.CheckedAt) < CacheTTL && !cf.CheckedAt.After(c.now()) {
+		return c.newer(cf.Latest), nil
+	}
+	latest, err := c.fetch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.writeCache(cacheFile{CheckedAt: c.now(), Current: c.Current, Latest: latest})
+	return c.newer(latest), nil
+}
+
+func (c *Checker) newer(r *Release) *Release {
+	if r == nil || semver.Compare("v"+r.Version, "v"+c.Current) <= 0 {
+		return nil
+	}
+	return r
+}
+
+type apiRelease struct {
+	TagName    string `json:"tag_name"`
+	HTMLURL    string `json:"html_url"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+}
+
+// fetch returns the newest release on Current's channel, or nil if none.
+func (c *Checker) fetch(ctx context.Context) (*Release, error) {
+	api := c.API
+	if api == "" {
+		api = DefaultAPI
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(api, "/")+"/releases?per_page=10", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "spareglass/"+c.Current)
+	client := c.Client
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub releases: %s", res.Status)
+	}
+	var list []apiRelease
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&list); err != nil {
+		return nil, fmt.Errorf("GitHub releases: %w", err)
+	}
+	wantPre := semver.Prerelease("v"+c.Current) != ""
+	var best *Release
+	for _, r := range list {
+		v := "v" + strings.TrimPrefix(r.TagName, "v")
+		if r.Draft || (r.Prerelease && !wantPre) || !semver.IsValid(v) || semver.Build(v) != "" {
+			continue
+		}
+		if best == nil || semver.Compare(v, "v"+best.Version) > 0 {
+			best = &Release{Version: strings.TrimPrefix(v, "v"), URL: r.HTMLURL, Prerelease: r.Prerelease}
+		}
+	}
+	return best, nil
+}
+
+func (c *Checker) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+func (c *Checker) readCache() (cacheFile, bool) {
+	var cf cacheFile
+	if c.CachePath == "" {
+		return cf, false
+	}
+	b, err := os.ReadFile(c.CachePath)
+	if err != nil || json.Unmarshal(b, &cf) != nil || cf.Current != c.Current {
+		return cf, false
+	}
+	return cf, true
+}
+
+func (c *Checker) writeCache(cf cacheFile) {
+	if c.CachePath == "" {
+		return
+	}
+	b, _ := json.MarshalIndent(cf, "", "  ")
+	if err := os.MkdirAll(filepath.Dir(c.CachePath), 0o755); err != nil {
+		return
+	}
+	tmp := c.CachePath + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, c.CachePath); err != nil {
+		_ = os.Remove(tmp)
+	}
+}

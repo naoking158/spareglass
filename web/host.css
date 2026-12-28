@@ -106,6 +106,8 @@ p { margin: 0 0 0.5rem; }
 .notice.error { color: var(--error); border-color: var(--error); }
 .notice.attention { background: var(--attention-bg); border: 2px solid var(--attention-line); margin: 0 0 1rem; padding-left: 2rem; }
 .notice.attention li + li { margin-top: 0.5rem; }
+.notice.update { padding-left: 1rem; }
+.notice.update p { margin: 0.25rem 0; }
 
 button {
   font: inherit;
