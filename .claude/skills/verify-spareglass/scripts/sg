@@ -162,7 +162,9 @@ EOF
       die "browser container did not expose CDP within 30s; stopped"
     fi
   else
-    (cd "$repo" && go build -o "$d/spareglass" ./cmd/spareglass) || die "go build failed (run: sg down $id)"
+    # SG_VERSION builds a release-numbered binary (e.g. 0.1.0-rc.5), which
+    # checks GitHub for updates; plain builds are "dev" and never do.
+    (cd "$repo" && go build ${SG_VERSION:+-ldflags "-X main.version=$SG_VERSION"} -o "$d/spareglass" ./cmd/spareglass) || die "go build failed (run: sg down $id)"
     cat > "$d/run.env" <<EOF
 RUN_ID=$id
 TARGET=macos
@@ -176,7 +178,7 @@ BROWSER_URL=http://127.0.0.1:$port
 SESSION=sg-$id
 EOF
     tmux new-session -d -s "sg-$id" -x 200 -y 50 \
-      "HOME='$d/home' '$d/spareglass' $flags --addr 127.0.0.1:$port 2>&1 | tee -i '$d/evidence/host.log'"
+      "HOME='$d/home' ${SPAREGLASS_NO_UPDATE_CHECK:+SPAREGLASS_NO_UPDATE_CHECK='$SPAREGLASS_NO_UPDATE_CHECK'} '$d/spareglass' $flags ${SG_SERVE_ARGS:-} --addr 127.0.0.1:$port 2>&1 | tee -i '$d/evidence/host.log'"
     if ! wait_http "http://127.0.0.1:$port/api/healthz" 40; then
       cmd_down "$id" >/dev/null 2>&1 || true
       die "host did not answer /api/healthz within 10s; stopped. See $d/evidence/host.log"

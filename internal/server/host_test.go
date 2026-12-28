@@ -15,6 +15,7 @@ import (
 
 	"github.com/naoking158/spareglass/internal/config"
 	"github.com/naoking158/spareglass/internal/pairing"
+	"github.com/naoking158/spareglass/internal/update"
 	"github.com/naoking158/spareglass/internal/vdisplay"
 )
 
@@ -181,5 +182,26 @@ func TestHostAPIPairForgetStop(t *testing.T) {
 	case <-stopped:
 	case <-time.After(2 * time.Second):
 		t.Fatal("stop did not call Stop")
+	}
+}
+
+func TestHostStateShowsANewerRelease(t *testing.T) {
+	_, host, _ := newHostTestServer(t)
+	if st := hostStateOf(t, host.URL); st.Update != nil {
+		t.Fatalf("update = %+v without an Update source", st.Update)
+	}
+
+	store, err := pairing.OpenStore(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairer := pairing.NewPairer(t.Context(), store, pairing.ApproverFunc(func(context.Context, *pairing.Request) bool { return false }))
+	s := New(Options{Config: config.Default(), Pairer: pairer, Provider: &fakeProvider{opened: make(chan vdisplay.Spec, 1)}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	t.Cleanup(s.Close)
+	rel := &update.Release{Version: "0.2.0", URL: "https://github.com/naoking158/spareglass/releases/tag/v0.2.0"}
+	h := httptest.NewServer(s.HostHandler(HostOptions{Token: testToken, URLs: func() []string { return nil }, Stop: func() {}, Update: func() *update.Release { return rel }}))
+	t.Cleanup(h.Close)
+	if st := hostStateOf(t, h.URL); st.Update == nil || *st.Update != *rel {
+		t.Fatalf("update = %+v, want %+v", st.Update, rel)
 	}
 }

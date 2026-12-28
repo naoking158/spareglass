@@ -105,6 +105,21 @@ Flags override the config file (`spareglass config path`).
 | `--bitrate` | `bitrate_kbps` | `12000` | Video bitrate per display (kbps) |
 | `--max-clients` | `max_clients` | `2` | Displays connected at once |
 | `--render-scale` | `render_scale` | `1` | Display size in points vs. the client's CSS pixels (`2` makes everything half as large). On a macOS host, Retina clients get a HiDPI display with twice the pixels |
+| `--no-update-check` | `update_check` | on | Look for a newer release (see below); the flag or `false` turns it off |
+
+### Update check
+
+A release build asks the GitHub Releases API
+(`api.github.com/repos/naoking158/spareglass/releases`) whether a newer
+release is out, in the background after it starts and at most once a day
+(the answer is cached in `update.json` next to the config file). GitHub sees
+this computer's IP address and the spareglass version. When a newer release
+exists, the host page and the terminal say so. A prerelease looks for
+prereleases too; a stable release only for stable ones. Development and
+snapshot builds never check.
+
+Turn it off with any of: `SPAREGLASS_NO_UPDATE_CHECK=1` in the environment,
+`"update_check": false` in the config file, or `--no-update-check`.
 
 ## Security
 
