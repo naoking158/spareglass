@@ -359,7 +359,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir unpacked
-          unzip -q ./*_${{ matrix.archive }}.zip -d unpacked
+          # bsdtar reads zip, as a person's double-click would. Git for Windows
+          # 2.56.1.windows.2 no longer ships unzip, and the tar on Git Bash's
+          # PATH is GNU tar (no zip), so Windows calls its own bsdtar by path.
+          tar=tar
+          if [ "$RUNNER_OS" = Windows ]; then tar=/c/Windows/System32/tar.exe; fi
+          "$tar" -xf ./*_${{ matrix.archive }}.zip -C unpacked
           cd unpacked/*/
           for f in ${{ matrix.files }}; do test -e "$f" || { echo "missing $f"; exit 1; }; done
           if compgen -G "*setup*" >/dev/null; then echo "an installer sits next to spareglass"; exit 1; fi
