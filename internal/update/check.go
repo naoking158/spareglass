@@ -55,7 +55,7 @@ func Enabled(version string, on bool) bool {
 
 // Checker looks for a release newer than Current.
 type Checker struct {
-	// Current is the running version, e.g. "0.1.0-rc.6". It must be Checkable.
+	// Current is the running version, e.g. "0.1.0-rc.6"; see Enabled.
 	Current string
 	// API is the repository's API URL; DefaultAPI when empty.
 	API string
@@ -100,11 +100,16 @@ func (c *Checker) Check(ctx context.Context) (*Release, error) {
 	return c.newer(latest), nil
 }
 
+// newer returns r if it is newer than Current. The URL is always built from
+// the version (invalid versions never compare as newer), so neither the
+// network nor the cache file decides where the page links to.
 func (c *Checker) newer(r *Release) *Release {
 	if r == nil || semver.Compare("v"+r.Version, "v"+c.Current) <= 0 {
 		return nil
 	}
-	return r
+	out := *r
+	out.URL = releasePage + r.Version
+	return &out
 }
 
 type apiRelease struct {
@@ -139,7 +144,7 @@ func (c *Checker) fetch(ctx context.Context) (*Release, error) {
 		return nil, fmt.Errorf("GitHub releases: %s", res.Status)
 	}
 	var list []apiRelease
-	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&list); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(&list); err != nil {
 		return nil, fmt.Errorf("GitHub releases: %w", err)
 	}
 	wantPre := semver.Prerelease("v"+c.Current) != ""

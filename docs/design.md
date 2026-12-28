@@ -101,7 +101,7 @@ Host (Go 単一バイナリ)
 ### 更新の確認（internal/update）
 
 - リリース版は起動後にバックグラウンドで GitHub Releases API（`/releases?per_page=100`、未認証で 60 回/時）に新しい版を問い合わせ、
-  答えを設定ディレクトリの `update.json` に 24 時間キャッシュする。起動はネットワークを待たない。動き続けるホストは 1 日ごとに問い合わせ直す。
+  答えを設定ディレクトリの `update.json` に 24 時間キャッシュする。起動はネットワークを待たない。動き続けるホストは 1 時間ごとに確かめ直し（失敗したらその 1 時間後に再試行）、キャッシュが 1 日経っていれば問い合わせる。
 - 動いている版が prerelease なら prerelease も対象にし、正式版なら正式版だけを対象にする（`/releases/latest` は prerelease を返さない）。
 - 新しい版があれば host page に帯を出し、ターミナルにもキャッシュ済みの答えで 1 行出す。
 - dev / SNAPSHOT 版は問い合わせない。`SPAREGLASS_NO_UPDATE_CHECK=1`、設定の `update_check: false`、`--no-update-check` で止める。

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -111,6 +112,22 @@ func TestCheckReusesItsAnswerForADay(t *testing.T) {
 	}
 	if hits.Load() != 4 {
 		t.Fatalf("the updated version did not ask GitHub again")
+	}
+}
+
+func TestCachedLinksOnlyToTheReleasePage(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "update.json")
+	if err := os.WriteFile(cache, []byte(`{"checked_at": "2026-12-01T09:00:00Z", "current": "0.1.0",
+		"latest": {"version": "0.2.0", "url": "javascript:alert(1)\u001b]8;;"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Checker{Current: "0.1.0", CachePath: cache, Now: func() time.Time { return time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC) }}
+	want := "https://github.com/naoking158/spareglass/releases/tag/v0.2.0"
+	if r := c.Cached(); r == nil || r.URL != want {
+		t.Fatalf("Cached = %+v, want URL %s", r, want)
+	}
+	if r, err := c.Check(context.Background()); err != nil || r == nil || r.URL != want {
+		t.Fatalf("Check = %+v, %v; want URL %s", r, err, want)
 	}
 }
 
