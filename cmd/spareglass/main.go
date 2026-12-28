@@ -198,6 +198,12 @@ func runServe(args []string) error {
 			// "restarting", so it can tell the owner what happens next.
 			time.AfterFunc(2*time.Second, func() { restartCh <- r })
 		}}
+		// On every way out, stop a download and let a replacement finish,
+		// so spareglass never exits with the folder half replaced.
+		defer func() {
+			quit()
+			updater.Wait()
+		}()
 	} else if checker != nil {
 		log.Debug("updates will only be offered as a download", "reason", installErr)
 	}
@@ -260,9 +266,6 @@ func runServe(args []string) error {
 	_ = httpSrv.Shutdown(shutdownCtx)
 	_ = hostSrv.Shutdown(shutdownCtx)
 	srv.Close() // removes every virtual display we created
-	if updater != nil {
-		updater.Wait() // the context is done, so a download stops; a replacement finishes
-	}
 	if restartTo != nil {
 		return &pendingRestart{install: install, release: restartTo} // main restarts once the instance claim is released
 	}
