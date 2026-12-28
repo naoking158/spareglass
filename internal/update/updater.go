@@ -35,9 +35,14 @@ type Updater struct {
 	// Ready is called once the new files are in place.
 	Ready func(r *Release)
 
-	mu     sync.Mutex
-	status Status
+	mu      sync.Mutex
+	status  Status
+	running sync.WaitGroup
 }
+
+// Wait returns once no update is downloading or replacing files, so the
+// host does not exit halfway through replacing the folder.
+func (u *Updater) Wait() { u.running.Wait() }
 
 // Status returns the current update's progress.
 func (u *Updater) Status() Status {
@@ -62,7 +67,11 @@ func (u *Updater) Start(r *Release) error {
 		return ErrBusy
 	}
 	u.status = Status{State: "downloading"}
-	go u.run(r)
+	u.running.Add(1)
+	go func() {
+		defer u.running.Done()
+		u.run(r)
+	}()
 	return nil
 }
 

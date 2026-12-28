@@ -127,8 +127,9 @@ restart** on the host page downloads the release zip from the repository's
 releases, checks it against the release's `checksums.txt` (and GitHub's
 digest of the file when it reports one), replaces the files in the folder
 while the host keeps running, and then restarts spareglass with the same
-arguments (a new host page tab opens). If any step fails, the folder is left
-as it was and the host page says why. The replaced files wait in
+arguments (a new host page tab opens). If any step fails, the files are put
+back and the host page says why (and where the previous files are, if some
+could not be put back). The replaced files wait in
 `.spareglass-previous` in that folder until the new version is listening; if
 it never gets that far, `spareglass doctor` explains how to move them back.
 Other copies (source builds, Linux, folders it cannot write to, package

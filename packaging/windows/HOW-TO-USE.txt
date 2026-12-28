@@ -133,6 +133,8 @@ spareglass は起動すると、新しいバージョンが出ていないかを
 「.spareglass-previous」に残ります。更新のあと起動しなくなったときは、
 「spareglass.exe」をもう一度ダブルクリックし、それでもだめなら
 「.spareglass-previous」の中のファイルをこのフォルダに戻してください。
+(コマンドプロンプトから起動していた場合は、更新のあと新しいバージョンが
+同じウィンドウで動き続けますが、プロンプトは先に戻ってきます。)
 問い合わせを止めたいときは、設定ファイル (%AppData%\spareglass\config.json) に
 {"update_check": false} と書きます (ファイルがすでにあるときは、その中に
 "update_check": false を足します)。環境変数 SPAREGLASS_NO_UPDATE_CHECK=1 を

@@ -319,7 +319,10 @@ func TestUpdaterLeavesTheFolderAloneWhenTheHostQuits(t *testing.T) {
 	if err := u.Start(rel.r); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return u.Status().State == "failed" })
+	u.Wait()
+	if st := u.Status(); st.State != "failed" {
+		t.Fatalf("state = %q after Wait, want failed", st.State)
+	}
 	if got := readFile(t, in.ExePath()); got != "old binary" {
 		t.Fatalf("binary = %q after the host quit", got)
 	}

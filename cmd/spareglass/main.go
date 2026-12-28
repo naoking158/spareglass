@@ -260,6 +260,9 @@ func runServe(args []string) error {
 	_ = httpSrv.Shutdown(shutdownCtx)
 	_ = hostSrv.Shutdown(shutdownCtx)
 	srv.Close() // removes every virtual display we created
+	if updater != nil {
+		updater.Wait() // the context is done, so a download stops; a replacement finishes
+	}
 	if restartTo != nil {
 		return &pendingRestart{install: install, release: restartTo} // main restarts once the instance claim is released
 	}
