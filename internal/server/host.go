@@ -40,6 +40,9 @@ type HostOptions struct {
 	// Update returns a newer release, or nil when there is none or it is not
 	// known yet. It is called on every state request. Optional.
 	Update func() *update.Release
+	// Updater installs that release when the owner asks. Without it the
+	// page only links to the download. Optional.
+	Updater *update.Updater
 }
 
 type hostState struct {
@@ -49,7 +52,19 @@ type hostState struct {
 	Pending        []hostPending      `json:"pending"`
 	Devices        []hostDevice       `json:"devices"`
 	Displays       []DisplayStatus    `json:"displays"`
-	Update         *update.Release    `json:"update,omitempty"`
+	Update         *hostUpdate        `json:"update,omitempty"`
+}
+
+type hostUpdate struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	// Self says the page can update this copy in place.
+	Self   bool           `json:"self"`
+	Status *update.Status `json:"status,omitempty"`
+}
+
+type updateRequest struct {
+	Version string `json:"version"`
 }
 
 type hostPending struct {
@@ -139,6 +154,28 @@ func (s *Server) HostHandler(o HostOptions) http.Handler {
 		s.log.Info("device forgotten on the host page", "device", id)
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("POST /api/update", func(w http.ResponseWriter, r *http.Request) {
+		var req updateRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req); err != nil || req.Version == "" {
+			writeError(w, http.StatusBadRequest, `body must be {"version": "<the version offered>"}`)
+			return
+		}
+		if o.Updater == nil || o.Update == nil {
+			writeError(w, http.StatusConflict, "this copy of spareglass cannot update itself; download the new release")
+			return
+		}
+		rel := o.Update()
+		if rel == nil || rel.Version != req.Version {
+			writeError(w, http.StatusConflict, "that version is not on offer")
+			return
+		}
+		if err := o.Updater.Start(rel); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		s.log.Info("update requested on the host page", "version", rel.Version)
+		w.WriteHeader(http.StatusAccepted)
+	})
 	mux.HandleFunc("POST /api/stop", func(w http.ResponseWriter, _ *http.Request) {
 		s.log.Info("stop requested on the host page")
 		w.WriteHeader(http.StatusNoContent)
@@ -153,7 +190,14 @@ func (s *Server) hostState(o HostOptions) hostState {
 		st.Network = append(st.Network, o.NetworkProblems()...)
 	}
 	if o.Update != nil {
-		st.Update = o.Update()
+		if r := o.Update(); r != nil {
+			st.Update = &hostUpdate{Version: r.Version, URL: r.URL, Self: o.Updater != nil}
+			if o.Updater != nil {
+				if us := o.Updater.Status(); us.State != "" {
+					st.Update.Status = &us
+				}
+			}
+		}
 	}
 	for _, r := range s.opts.Pairer.Pending() {
 		st.Pending = append(st.Pending, hostPending{ID: r.ID, Code: r.Code, Name: r.Name, Addr: r.Addr, Slot: r.Slot, Expires: r.Created.Add(pairing.RequestTTL)})

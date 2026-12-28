@@ -8,6 +8,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,6 +28,9 @@ const DefaultAPI = "https://api.github.com/repos/naoking158/spareglass"
 // releasePage is where people download a release; the version goes last.
 const releasePage = "https://github.com/naoking158/spareglass/releases/tag/v"
 
+// APIEnv replaces DefaultAPI; tests point it at a fake GitHub.
+const APIEnv = "SPAREGLASS_UPDATE_API"
+
 // DisableEnv turns update checks off when set to a non-empty value other than "0".
 const DisableEnv = "SPAREGLASS_NO_UPDATE_CHECK"
 
@@ -38,8 +42,18 @@ type Release struct {
 	// Version has no leading "v", like the running version ("0.1.0").
 	Version string `json:"version"`
 	// URL is the release's page on GitHub, built from Version.
-	URL        string `json:"url"`
-	Prerelease bool   `json:"prerelease"`
+	URL        string  `json:"url"`
+	Prerelease bool    `json:"prerelease"`
+	Assets     []Asset `json:"assets,omitempty"`
+}
+
+// Asset is a file attached to a release.
+type Asset struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	Size int64  `json:"size"`
+	// Digest is GitHub's "sha256:<hex>" of the file, when it reports one.
+	Digest string `json:"digest,omitempty"`
 }
 
 // Enabled reports whether a host running version should look for updates.
@@ -113,16 +127,22 @@ func (c *Checker) newer(r *Release) *Release {
 }
 
 type apiRelease struct {
-	TagName    string `json:"tag_name"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
+	TagName string `json:"tag_name"`
+	Assets  []struct {
+		Name               string `json:"name"`
+		BrowserDownloadURL string `json:"browser_download_url"`
+		Size               int64  `json:"size"`
+		Digest             string `json:"digest"`
+	} `json:"assets"`
+	Draft      bool `json:"draft"`
+	Prerelease bool `json:"prerelease"`
 }
 
 // fetch returns the newest release on Current's channel, or nil if none.
 func (c *Checker) fetch(ctx context.Context) (*Release, error) {
 	api := c.API
 	if api == "" {
-		api = DefaultAPI
+		api = cmp.Or(os.Getenv(APIEnv), DefaultAPI)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(api, "/")+"/releases?per_page=100", nil)
 	if err != nil {
@@ -156,6 +176,9 @@ func (c *Checker) fetch(ctx context.Context) (*Release, error) {
 		}
 		if best == nil || semver.Compare(v, "v"+best.Version) > 0 {
 			best = &Release{Version: strings.TrimPrefix(v, "v"), URL: releasePage + strings.TrimPrefix(v, "v"), Prerelease: r.Prerelease}
+			for _, a := range r.Assets {
+				best.Assets = append(best.Assets, Asset{Name: a.Name, URL: a.BrowserDownloadURL, Size: a.Size, Digest: a.Digest})
+			}
 		}
 	}
 	return best, nil

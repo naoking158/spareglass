@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"sync/atomic"
 	"syscall"
@@ -68,6 +69,9 @@ func main() {
 	switch cmd {
 	case "serve":
 		err = runServe(args)
+		if up, ok := errors.AsType[*pendingUpdate](err); ok {
+			err = up.finish()
+		}
 	case "doctor":
 		err = doctor.Run(os.Stdout, version, vdisplay.Default())
 	case "install-driver":
@@ -130,7 +134,11 @@ func runServe(args []string) error {
 		return err
 	}
 
-	release, err := claimInstance()
+	// An update restarts spareglass with updatedFromEnv set to the old version.
+	updatedFrom := os.Getenv(updatedFromEnv)
+	_ = os.Unsetenv(updatedFromEnv)
+
+	release, err := claimInstance(updatedFrom != "")
 	if err != nil {
 		return err
 	}
@@ -180,6 +188,20 @@ func runServe(args []string) error {
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	checker := newUpdateChecker(cfg.UpdateCheck && !*noUpdateCheck)
+	install, installErr := update.Locate(executable(), runtime.GOOS, runtime.GOARCH)
+	var updater *update.Updater
+	var pending atomic.Pointer[pendingUpdate]
+	if checker != nil && install != nil {
+		updater = &update.Updater{Install: install, Ready: func(stage string, r *update.Release) {
+			log.Info("update downloaded and checked; restarting", "version", r.Version)
+			pending.Store(&pendingUpdate{install: install, stage: stage, release: r})
+			// Give the host page (it polls every second) time to see
+			// "restarting", so it can tell the owner the update worked.
+			time.AfterFunc(2*time.Second, quit)
+		}}
+	} else if checker != nil {
+		log.Debug("updates will only be offered as a download", "reason", installErr)
+	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	token := randomToken()
 	hostSrv := &http.Server{Handler: srv.HostHandler(server.HostOptions{
@@ -189,11 +211,24 @@ func runServe(args []string) error {
 		NetworkProblems: watchNetwork(ctx, log),
 		Stop:            quit,
 		Update:          watchUpdates(ctx, checker, log),
+		Updater:         updater,
 	}), ReadHeaderTimeout: 10 * time.Second}
 
 	errCh := make(chan error, 2)
 	go func() { errCh <- httpSrv.Serve(ln) }()
 	go func() { errCh <- hostSrv.Serve(hostLn) }()
+
+	if updatedFrom != "" {
+		log.Info("spareglass was updated", "from", updatedFrom, "to", version)
+	}
+	if install != nil {
+		// Listening works, so the files an update replaced can go.
+		go func() {
+			if err := update.Cleanup(install.Dir, 30*time.Second); err != nil {
+				log.Warn("could not remove the files of the previous version", "err", err)
+			}
+		}()
+	}
 
 	hostURL := fmt.Sprintf("http://127.0.0.1:%d/#%s", hostLn.Addr().(*net.TCPAddr).Port, token)
 	printBanner(port, netutil.LANURLs(port, "/1"), cfg.MaxClients, len(store.List()), path, hostURL)
@@ -222,7 +257,43 @@ func runServe(args []string) error {
 	_ = httpSrv.Shutdown(shutdownCtx)
 	_ = hostSrv.Shutdown(shutdownCtx)
 	srv.Close() // removes every virtual display we created
+	if p := pending.Load(); p != nil {
+		return p // main applies it once the instance claim is released
+	}
 	return nil
+}
+
+// updatedFromEnv tells a restarted spareglass which version it replaced.
+const updatedFromEnv = "SPAREGLASS_UPDATED_FROM"
+
+// pendingUpdate is returned by runServe when the owner asked for an update
+// and the host has shut down for it.
+type pendingUpdate struct {
+	install *update.Install
+	stage   string
+	release *update.Release
+}
+
+func (p *pendingUpdate) Error() string { return "update to " + p.release.Version + " pending" }
+
+// finish replaces the release folder with the new files and starts the new
+// version with the same arguments.
+func (p *pendingUpdate) finish() error {
+	fmt.Printf("Updating spareglass %s to %s...\n", version, p.release.Version)
+	if err := p.install.Apply(p.stage); err != nil {
+		return fmt.Errorf("could not update; spareglass %s is unchanged, start it again: %w", version, err)
+	}
+	_ = os.Setenv(updatedFromEnv, version)
+	if err := restart(p.install.ExePath()); err != nil {
+		return fmt.Errorf("spareglass %s is in place but did not start: %w. Start it again; if it does not work, run \"spareglass doctor\"", p.release.Version, err)
+	}
+	return nil
+}
+
+// executable is the running binary's path, or "" if the OS does not say.
+func executable() string {
+	exe, _ := os.Executable()
+	return exe
 }
 
 // watchNetwork rechecks the network settings every 15 seconds, since the

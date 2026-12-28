@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -191,6 +192,59 @@ func TestHostStateShowsANewerRelease(t *testing.T) {
 		t.Fatalf("update = %+v without an Update source", st.Update)
 	}
 
+	rel := &update.Release{Version: "0.2.0", URL: "https://github.com/naoking158/spareglass/releases/tag/v0.2.0"}
+	manual := newUpdateHost(t, rel, nil)
+	if st := hostStateOf(t, manual.URL); st.Update == nil || st.Update.Version != "0.2.0" || st.Update.URL != rel.URL || st.Update.Self {
+		t.Fatalf("update = %+v, want 0.2.0 offered as a download", st.Update)
+	}
+	if res := hostDo(t, http.MethodPost, manual.URL+"/api/update", map[string]string{"version": "0.2.0"}, nil); res.StatusCode != http.StatusConflict {
+		t.Fatalf("POST /api/update without an updater = %d, want 409", res.StatusCode)
+	}
+}
+
+func TestHostStartsAnUpdateOfTheOfferedVersion(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "HOW-TO-USE.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := update.Locate(filepath.Join(dir, "spareglass"), "darwin", "arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The release has no archive, so the download fails at once.
+	rel := &update.Release{Version: "0.2.0", URL: "https://github.com/naoking158/spareglass/releases/tag/v0.2.0"}
+	u := &update.Updater{Install: in, Ready: func(string, *update.Release) { t.Error("Ready called for a release without an archive") }}
+	host := newUpdateHost(t, rel, u)
+
+	if st := hostStateOf(t, host.URL); st.Update == nil || !st.Update.Self || st.Update.Status != nil {
+		t.Fatalf("update = %+v, want a self update not started yet", st.Update)
+	}
+	for _, body := range []any{map[string]string{"version": "0.3.0"}, map[string]string{}, nil} {
+		if res := hostDo(t, http.MethodPost, host.URL+"/api/update", body, nil); res.StatusCode == http.StatusAccepted {
+			t.Fatalf("POST /api/update %v was accepted", body)
+		}
+	}
+	if res := hostDo(t, http.MethodPost, host.URL+"/api/update", map[string]string{"version": "0.2.0"}, nil); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /api/update = %d, want 202", res.StatusCode)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st := hostStateOf(t, host.URL)
+		if st.Update.Status != nil && st.Update.Status.State == "failed" {
+			if st.Update.Status.Error == "" {
+				t.Fatal("failed without an error")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status = %+v, want failed", st.Update.Status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func newUpdateHost(t *testing.T, rel *update.Release, u *update.Updater) *httptest.Server {
+	t.Helper()
 	store, err := pairing.OpenStore(filepath.Join(t.TempDir(), "devices.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -198,10 +252,7 @@ func TestHostStateShowsANewerRelease(t *testing.T) {
 	pairer := pairing.NewPairer(t.Context(), store, pairing.ApproverFunc(func(context.Context, *pairing.Request) bool { return false }))
 	s := New(Options{Config: config.Default(), Pairer: pairer, Provider: &fakeProvider{opened: make(chan vdisplay.Spec, 1)}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	t.Cleanup(s.Close)
-	rel := &update.Release{Version: "0.2.0", URL: "https://github.com/naoking158/spareglass/releases/tag/v0.2.0"}
-	h := httptest.NewServer(s.HostHandler(HostOptions{Token: testToken, URLs: func() []string { return nil }, Stop: func() {}, Update: func() *update.Release { return rel }}))
+	h := httptest.NewServer(s.HostHandler(HostOptions{Token: testToken, URLs: func() []string { return nil }, Stop: func() {}, Update: func() *update.Release { return rel }, Updater: u}))
 	t.Cleanup(h.Close)
-	if st := hostStateOf(t, h.URL); st.Update == nil || *st.Update != *rel {
-		t.Fatalf("update = %+v, want %+v", st.Update, rel)
-	}
+	return h
 }

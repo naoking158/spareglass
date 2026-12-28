@@ -104,6 +104,16 @@ Host (Go 単一バイナリ)
   答えを設定ディレクトリの `update.json` に 24 時間キャッシュする。起動はネットワークを待たない。動き続けるホストは 1 時間ごとに確かめ直し（失敗したらその 1 時間後に再試行）、キャッシュが 1 日経っていれば問い合わせる。
 - 動いている版が prerelease なら prerelease も対象にし、正式版なら正式版だけを対象にする（`/releases/latest` は prerelease を返さない）。
 - 新しい版があれば host page に帯を出し、ターミナルにもキャッシュ済みの答えで 1 行出す。
+- 自己更新: macOS と Windows で、展開したリリースフォルダ（`HOW-TO-USE.txt` があり、書き込める）から動いていて、パッケージマネージャのパスでないときだけ行う。
+  それ以外はダウンロードページへのリンクだけを出す。更新はボタンを押したときだけで、自動ではダウンロードしない。
+  1. `POST /api/update {"version"}` で、提示中の版だけを受け付ける。
+  2. zip と `checksums.txt` を `.spareglass-update/` にダウンロードし、sha256 を checksums.txt と API の `digest` の両方と照合する（署名はない）。
+  3. 展開は 1 つのトップフォルダの中の通常ファイルだけを受け付け（Zip Slip・リンク・サイズ上限）、ホストを止めてから zip の中身一式を置き換える。
+     置き換えられるファイルは上書きせず `.spareglass-previous/` へ rename する（Windows でも動いている exe は rename できる）。途中で失敗したら戻す。
+  4. 再起動: macOS は同じパスへ exec（PID とターミナルが変わらず、画面収録の許可も Terminal のまま）。
+     Windows は同じコンソールで子プロセスを起動して自分は終わり、子は Mutex を 15 秒まで待つ。
+     host のポートとトークンは引き継がず、新しいタブが開く。古いタブは「更新しました」と出す。
+  5. 新しい版は listen できたら `.spareglass-previous/` を消す。残っていれば `spareglass doctor` が戻し方を出す。自動では戻さない。
 - dev / SNAPSHOT 版は問い合わせない。`SPAREGLASS_NO_UPDATE_CHECK=1`、設定の `update_check: false`、`--no-update-check` で止める。
 
 ## 制御メッセージ（DataChannel "control"）

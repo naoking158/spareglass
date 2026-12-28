@@ -2,4 +2,4 @@
 
 package main
 
-func claimInstance() (release func(), err error) { return func() {}, nil }
+func claimInstance(bool) (release func(), err error) { return func() {}, nil }
