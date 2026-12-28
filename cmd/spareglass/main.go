@@ -69,7 +69,7 @@ func main() {
 	switch cmd {
 	case "serve":
 		err = runServe(args)
-		if up, ok := errors.AsType[*pendingUpdate](err); ok {
+		if up, ok := errors.AsType[*pendingRestart](err); ok {
 			err = up.finish()
 		}
 	case "doctor":
@@ -190,14 +190,13 @@ func runServe(args []string) error {
 	checker := newUpdateChecker(cfg.UpdateCheck && !*noUpdateCheck)
 	install, installErr := update.Locate(executable(), runtime.GOOS, runtime.GOARCH)
 	var updater *update.Updater
-	var pending atomic.Pointer[pendingUpdate]
+	restartCh := make(chan *update.Release, 1)
 	if checker != nil && install != nil {
-		updater = &update.Updater{Install: install, Ready: func(stage string, r *update.Release) {
-			log.Info("update downloaded and checked; restarting", "version", r.Version)
-			pending.Store(&pendingUpdate{install: install, stage: stage, release: r})
+		updater = &update.Updater{Install: install, Context: ctx, Ready: func(r *update.Release) {
+			log.Info("update installed; restarting", "version", r.Version)
 			// Give the host page (it polls every second) time to see
-			// "restarting", so it can tell the owner the update worked.
-			time.AfterFunc(2*time.Second, quit)
+			// "restarting", so it can tell the owner what happens next.
+			time.AfterFunc(2*time.Second, func() { restartCh <- r })
 		}}
 	} else if checker != nil {
 		log.Debug("updates will only be offered as a download", "reason", installErr)
@@ -243,8 +242,12 @@ func runServe(args []string) error {
 		}
 	}
 
+	// A Quit or Ctrl+C wins over a restart: the updated files stay, and
+	// the next start runs the new version.
+	var restartTo *update.Release
 	select {
 	case <-ctx.Done():
+	case restartTo = <-restartCh:
 	case err := <-errCh:
 		if !errors.Is(err, http.ErrServerClosed) {
 			return err
@@ -257,8 +260,8 @@ func runServe(args []string) error {
 	_ = httpSrv.Shutdown(shutdownCtx)
 	_ = hostSrv.Shutdown(shutdownCtx)
 	srv.Close() // removes every virtual display we created
-	if p := pending.Load(); p != nil {
-		return p // main applies it once the instance claim is released
+	if restartTo != nil {
+		return &pendingRestart{install: install, release: restartTo} // main restarts once the instance claim is released
 	}
 	return nil
 }
@@ -266,23 +269,18 @@ func runServe(args []string) error {
 // updatedFromEnv tells a restarted spareglass which version it replaced.
 const updatedFromEnv = "SPAREGLASS_UPDATED_FROM"
 
-// pendingUpdate is returned by runServe when the owner asked for an update
-// and the host has shut down for it.
-type pendingUpdate struct {
+// pendingRestart is returned by runServe when an update is installed and
+// the host has shut down to restart into it.
+type pendingRestart struct {
 	install *update.Install
-	stage   string
 	release *update.Release
 }
 
-func (p *pendingUpdate) Error() string { return "update to " + p.release.Version + " pending" }
+func (p *pendingRestart) Error() string { return "restart into " + p.release.Version + " pending" }
 
-// finish replaces the release folder with the new files and starts the new
-// version with the same arguments.
-func (p *pendingUpdate) finish() error {
-	fmt.Printf("Updating spareglass %s to %s...\n", version, p.release.Version)
-	if err := p.install.Apply(p.stage); err != nil {
-		return fmt.Errorf("could not update; spareglass %s is unchanged, start it again: %w", version, err)
-	}
+// finish starts the new version with the same arguments.
+func (p *pendingRestart) finish() error {
+	fmt.Printf("Restarting into spareglass %s (was %s)...\n", p.release.Version, version)
 	_ = os.Setenv(updatedFromEnv, version)
 	if err := restart(p.install.ExePath()); err != nil {
 		return fmt.Errorf("spareglass %s is in place but did not start: %w. Start it again; if it does not work, run \"spareglass doctor\"", p.release.Version, err)

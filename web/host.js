@@ -45,7 +45,7 @@ const TEXT = {
     updateDownloading: (pct) => `Downloading… ${pct}%`,
     updateRestarting: "Restarting with the new version…",
     updateFailed: (err) => `The update did not work, and this version keeps running: ${err}`,
-    updated: (v) => `spareglass was updated to ${v} and opened in a new tab. You can close this tab.`,
+    updated: (v) => `spareglass ${v} is installed and restarting; it opens in a new tab. You can close this tab. If no new tab opens, look at the spareglass window.`,
     helpTitle: "If the other device cannot connect",
     help: {
       refused: {
@@ -127,7 +127,7 @@ const TEXT = {
     updateDownloading: (pct) => `ダウンロードしています… ${pct}%`,
     updateRestarting: "新しいバージョンで再起動しています…",
     updateFailed: (err) => `更新できませんでした。今のバージョンのまま動いています: ${err}`,
-    updated: (v) => `spareglass を ${v} に更新し、新しいタブで開き直しました。このタブは閉じてかまいません。`,
+    updated: (v) => `spareglass を ${v} に更新し、再起動しています。新しいタブで開き直すので、このタブは閉じてかまいません。新しいタブが開かないときは、spareglass のウィンドウを確認してください。`,
     helpTitle: "つながらないときは",
     help: {
       refused: {
@@ -305,7 +305,11 @@ function renderUpdate(rel) {
 
 $("update-now").addEventListener("click", () => {
   const v = $("update-now").dataset.version;
-  if (confirm(t.updateConfirm(v))) act($("update-now"), () => api("POST", "/api/update", { version: v }));
+  if (!confirm(t.updateConfirm(v))) return;
+  act($("update-now"), async () => {
+    await api("POST", "/api/update", { version: v });
+    delete shown.update; // redraw even if the status looks the same as before
+  });
 });
 
 function renderDisplays(list) {

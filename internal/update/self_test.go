@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -136,7 +137,7 @@ func TestUpdateReplacesTheReleaseFolder(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
-	if fi, err := os.Stat(in.ExePath()); err != nil || fi.Mode().Perm()&0o100 == 0 {
+	if fi, err := os.Stat(in.ExePath()); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm()&0o100 == 0) {
 		t.Errorf("new binary is not executable: %v %v", fi.Mode(), err)
 	}
 	if _, err := os.Stat(filepath.Join(in.Dir, workDirName)); !errors.Is(err, os.ErrNotExist) {
@@ -155,6 +156,15 @@ func TestUpdateReplacesTheReleaseFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(in.Dir, workDirName)); !errors.Is(err, os.ErrNotExist) {
 		t.Error("Cleanup left the download")
+	}
+}
+
+func TestUpdateWithoutGitHubsDigestReliesOnChecksums(t *testing.T) {
+	in := newInstall(t)
+	rel := newRelease(t, makeZip(t, newMac))
+	rel.r.Assets[0].Digest = ""
+	if _, err := in.Download(context.Background(), http.DefaultClient, rel.r, nil); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -269,11 +279,11 @@ func TestLocate(t *testing.T) {
 	}
 }
 
-func TestUpdaterReportsProgressAndFailures(t *testing.T) {
+func TestUpdaterInstallsBeforeItRestarts(t *testing.T) {
 	in := newInstall(t)
 	rel := newRelease(t, makeZip(t, newMac))
-	ready := make(chan string, 1)
-	u := &Updater{Install: in, Ready: func(stage string, _ *Release) { ready <- stage }}
+	ready := make(chan *Release, 1)
+	u := &Updater{Install: in, Ready: func(r *Release) { ready <- r }}
 
 	bad := *rel.r
 	bad.Assets = bad.Assets[:1]
@@ -288,15 +298,45 @@ func TestUpdaterReportsProgressAndFailures(t *testing.T) {
 	if err := u.Start(rel.r); err != nil {
 		t.Fatalf("Start after a failure: %v", err)
 	}
-	stage := <-ready
+	<-ready
 	if st := u.Status(); st.State != "restarting" {
 		t.Fatalf("state = %q once ready", st.State)
 	}
 	if err := u.Start(rel.r); !errors.Is(err, ErrBusy) {
 		t.Fatalf("Start while restarting = %v, want ErrBusy", err)
 	}
-	if got := readFile(t, filepath.Join(stage, "spareglass")); got != "new binary" {
-		t.Fatalf("staged binary = %q", got)
+	if got := readFile(t, in.ExePath()); got != "new binary" {
+		t.Fatalf("binary = %q when Ready is called", got)
+	}
+}
+
+func TestUpdaterLeavesTheFolderAloneWhenTheHostQuits(t *testing.T) {
+	in := newInstall(t)
+	rel := newRelease(t, makeZip(t, newMac))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // Quit or Ctrl+C before the download is done
+	u := &Updater{Install: in, Context: ctx, Ready: func(*Release) { t.Error("Ready called after the host quit") }}
+	if err := u.Start(rel.r); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return u.Status().State == "failed" })
+	if got := readFile(t, in.ExePath()); got != "old binary" {
+		t.Fatalf("binary = %q after the host quit", got)
+	}
+}
+
+func TestDownloadsComeOnlyFromTheRepositorysReleases(t *testing.T) {
+	t.Setenv(APIEnv, "")
+	cache := filepath.Join(t.TempDir(), "update.json")
+	if err := os.WriteFile(cache, []byte(`{"checked_at": "2026-12-01T09:00:00Z", "current": "0.1.0",
+		"latest": {"version": "0.2.0", "assets": [{"name": "spareglass_0.2.0_mac.zip", "url": "https://evil.example/x.zip"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Checker{Current: "0.1.0", CachePath: cache}
+	r := c.Cached()
+	want := "https://github.com/naoking158/spareglass/releases/download/v0.2.0/spareglass_0.2.0_mac.zip"
+	if r == nil || len(r.Assets) != 1 || r.Assets[0].URL != want {
+		t.Fatalf("Cached = %+v, want the asset at %s", r, want)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,9 @@ const DefaultAPI = "https://api.github.com/repos/naoking158/spareglass"
 
 // releasePage is where people download a release; the version goes last.
 const releasePage = "https://github.com/naoking158/spareglass/releases/tag/v"
+
+// releaseDownload is where release files are, followed by v<version>/<name>.
+const releaseDownload = "https://github.com/naoking158/spareglass/releases/download/v"
 
 // APIEnv replaces DefaultAPI; tests point it at a fake GitHub.
 const APIEnv = "SPAREGLASS_UPDATE_API"
@@ -114,16 +118,32 @@ func (c *Checker) Check(ctx context.Context) (*Release, error) {
 	return c.newer(latest), nil
 }
 
-// newer returns r if it is newer than Current. The URL is always built from
-// the version (invalid versions never compare as newer), so neither the
-// network nor the cache file decides where the page links to.
+// newer returns r if it is newer than Current. The URLs are built from the
+// version (invalid versions never compare as newer) and the file names, so
+// neither the network nor the cache file decides where the page links to or
+// where an update downloads from. Only a fake GitHub (APIEnv, for tests)
+// serves its own files.
 func (c *Checker) newer(r *Release) *Release {
 	if r == nil || semver.Compare("v"+r.Version, "v"+c.Current) <= 0 {
 		return nil
 	}
 	out := *r
 	out.URL = releasePage + r.Version
+	if c.api() == DefaultAPI {
+		out.Assets = make([]Asset, len(r.Assets))
+		for i, a := range r.Assets {
+			a.URL = releaseDownload + r.Version + "/" + url.PathEscape(a.Name)
+			out.Assets[i] = a
+		}
+	}
 	return &out
+}
+
+func (c *Checker) api() string {
+	if c.API != "" {
+		return c.API
+	}
+	return cmp.Or(os.Getenv(APIEnv), DefaultAPI)
 }
 
 type apiRelease struct {
@@ -140,11 +160,7 @@ type apiRelease struct {
 
 // fetch returns the newest release on Current's channel, or nil if none.
 func (c *Checker) fetch(ctx context.Context) (*Release, error) {
-	api := c.API
-	if api == "" {
-		api = cmp.Or(os.Getenv(APIEnv), DefaultAPI)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(api, "/")+"/releases?per_page=100", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(c.api(), "/")+"/releases?per_page=100", nil)
 	if err != nil {
 		return nil, err
 	}

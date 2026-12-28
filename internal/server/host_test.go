@@ -213,7 +213,7 @@ func TestHostStartsAnUpdateOfTheOfferedVersion(t *testing.T) {
 	}
 	// The release has no archive, so the download fails at once.
 	rel := &update.Release{Version: "0.2.0", URL: "https://github.com/naoking158/spareglass/releases/tag/v0.2.0"}
-	u := &update.Updater{Install: in, Ready: func(string, *update.Release) { t.Error("Ready called for a release without an archive") }}
+	u := &update.Updater{Install: in, Ready: func(*update.Release) { t.Error("Ready called for a release without an archive") }}
 	host := newUpdateHost(t, rel, u)
 
 	if st := hostStateOf(t, host.URL); st.Update == nil || !st.Update.Self || st.Update.Status != nil {

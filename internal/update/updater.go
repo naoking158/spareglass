@@ -20,16 +20,20 @@ type Status struct {
 // ErrBusy is returned by Start while an update is already under way.
 var ErrBusy = errors.New("an update is already under way")
 
-// Updater downloads and checks a release when the owner asks for it, then
-// hands the unpacked files to Ready, which stops the host and applies them.
+// Updater installs a release when the owner asks for it: it downloads and
+// checks the archive and replaces the release folder while the host keeps
+// running (renaming works for running binaries), so a failure leaves the
+// host running and shows on the host page. Then Ready restarts the host.
 type Updater struct {
 	Install *Install
+	// Context stops an update when the host is quitting; nil means never.
+	Context context.Context
 	// Client defaults to http.DefaultClient; the download is bounded by
 	// Timeout instead of a client timeout, since archives are large.
 	Client  *http.Client
 	Timeout time.Duration
-	// Ready is called once the new files are unpacked in stage and checked.
-	Ready func(stage string, r *Release)
+	// Ready is called once the new files are in place.
+	Ready func(r *Release)
 
 	mu     sync.Mutex
 	status Status
@@ -67,7 +71,11 @@ func (u *Updater) run(r *Release) {
 	if timeout == 0 {
 		timeout = 15 * time.Minute
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	base := u.Context
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(base, timeout)
 	defer cancel()
 	client := u.Client
 	if client == nil {
@@ -76,10 +84,16 @@ func (u *Updater) run(r *Release) {
 	stage, err := u.Install.Download(ctx, client, r, func(done, total int64) {
 		u.set(Status{State: "downloading", Done: done, Total: total})
 	})
+	if err == nil {
+		err = ctx.Err() // the host is quitting: leave the folder alone
+	}
+	if err == nil {
+		err = u.Install.Apply(stage)
+	}
 	if err != nil {
 		u.set(Status{State: "failed", Error: err.Error()})
 		return
 	}
 	u.set(Status{State: "restarting"})
-	u.Ready(stage, r)
+	u.Ready(r)
 }

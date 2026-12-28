@@ -41,7 +41,7 @@ func AssetName(version, goos, goarch string) string {
 
 // packageManagerDirs mark binaries a package manager owns: replacing them
 // would leave the package manager out of step.
-var packageManagerDirs = []string{"/Cellar/", "/homebrew/", "/nix/store/", `\scoop\apps\`, `\WinGet\Packages\`, `\chocolatey\`}
+var packageManagerDirs = []string{"/cellar/", "/homebrew/", "/nix/store/", "/scoop/apps/", "/winget/packages/", "/chocolatey/"}
 
 // Locate finds the release folder the binary at exe was started from. The
 // error says why spareglass cannot replace that folder itself; the host
@@ -57,9 +57,9 @@ func Locate(exe, goos, goarch string) (*Install, error) {
 		exe = resolved
 	}
 	dir := filepath.Dir(exe)
-	lower := strings.ToLower(dir + string(filepath.Separator))
+	lower := strings.ToLower(filepath.ToSlash(dir) + "/")
 	for _, m := range packageManagerDirs {
-		if strings.Contains(lower, strings.ToLower(m)) {
+		if strings.Contains(lower, m) {
 			return nil, fmt.Errorf("%s is managed by a package manager; update it there", dir)
 		}
 	}

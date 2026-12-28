@@ -58,10 +58,16 @@ func (in *Install) Apply(stage string) error {
 			err = mv(filepath.Join(stage, rel), dst)
 		}
 		if err != nil {
+			var undoErr error
 			for i := len(done) - 1; i >= 0; i-- {
-				_ = rename(done[i].to, done[i].from)
+				undoErr = errors.Join(undoErr, rename(done[i].to, done[i].from))
 			}
-			return fmt.Errorf("replace %s: %w", rel, err)
+			if undoErr != nil {
+				return fmt.Errorf("replace %s: %w; some files could not be put back (%v): the previous ones are in %s", rel, err, undoErr, prev)
+			}
+			_ = os.RemoveAll(prev)
+			_ = os.RemoveAll(filepath.Join(in.Dir, workDirName))
+			return fmt.Errorf("replace %s: %w; nothing was changed", rel, err)
 		}
 	}
 	_ = os.RemoveAll(filepath.Join(in.Dir, workDirName))

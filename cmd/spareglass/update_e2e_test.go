@@ -47,11 +47,14 @@ func TestSelfUpdate(t *testing.T) {
 	install := filepath.Join(t.TempDir(), "spareglass_0.0.1")
 	build(t, "0.0.1", filepath.Join(install, exe))
 	writeFile(t, filepath.Join(install, "HOW-TO-USE.txt"), "0.0.1")
+	writeFile(t, filepath.Join(install, "ffmpeg"), "0.0.1")
+	_ = os.Mkdir(filepath.Join(install, "driver"), 0o755)
+	writeFile(t, filepath.Join(install, "driver", "setup.exe"), "0.0.1")
 
 	// The 0.0.2 archive, laid out as goreleaser does.
 	newExe := filepath.Join(t.TempDir(), exe)
 	build(t, "0.0.2", newExe)
-	archive := zipRelease(t, strings.TrimSuffix(asset, ".zip"), map[string]string{exe: newExe}, map[string]string{"HOW-TO-USE.txt": "0.0.2"})
+	archive := zipRelease(t, strings.TrimSuffix(asset, ".zip"), map[string]string{exe: newExe}, map[string]string{"HOW-TO-USE.txt": "0.0.2", "ffmpeg": "0.0.2", "driver/setup.exe": "0.0.2"})
 	sum := sha256.Sum256(archive)
 	sums := fmt.Sprintf("%x  %s\n", sum, asset)
 
@@ -107,8 +110,10 @@ func TestSelfUpdate(t *testing.T) {
 	if v, err := exec.Command(filepath.Join(install, exe), "version").Output(); err != nil || !strings.Contains(string(v), "spareglass 0.0.2 ") {
 		t.Errorf("installed version = %q, %v", v, err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(install, "HOW-TO-USE.txt")); string(got) != "0.0.2" {
-		t.Errorf("HOW-TO-USE.txt = %q, want the new one", got)
+	for _, name := range []string{"HOW-TO-USE.txt", "ffmpeg", "driver/setup.exe"} {
+		if got, _ := os.ReadFile(filepath.Join(install, filepath.FromSlash(name))); string(got) != "0.0.2" {
+			t.Errorf("%s = %q, want the new one", name, got)
+		}
 	}
 	deadline := time.Now().Add(40 * time.Second)
 	for update.Leftover(install) != "" {
