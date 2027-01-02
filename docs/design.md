@@ -48,7 +48,7 @@ Host (Go 単一バイナリ)
 - 必要なのは画面収録権限だけ。1920x1080 で pointer warp からブラウザ表示まで約 40ms（loopback）。
 - `fps` を 120 にすると仮想ディスプレイも 120Hz で作られ、ScreenCaptureKit の最小間隔も 1/120 になる。1920x1080 の等倍では、pointer warp からホスト側の最終パケットまでが約 40ms → 約 29ms（loopback）。HiDPI では差が計測のぶれに埋もれる。既定は 60 のまま。動いている間の帯域が増え（目標 12Mbps に対し 5 秒平均で 17.6Mbps の区間があった）、`fps` は Windows の表示モードと ffmpeg にも効くが、そちらは未計測のため。
 
-**macOS（cgo なし）と Windows**: ffmpeg を子プロセスで起動する。macOS は `-f avfoundation -i "Capture screen N"`（N は CGGetActiveDisplayList 上の位置）→ `h264_videotoolbox`、Windows は gdigrab → Media Foundation。いずれも Constrained Baseline、B-frame なし、GOP 1 秒、IDR ごとに SPS/PPS。stdout の Annex-B を access unit 単位に分割して Pion に渡す。
+**macOS（cgo なし）と Windows**: ffmpeg を子プロセスで起動する。macOS は `-f avfoundation -i "Capture screen N"`（N は CGGetActiveDisplayList 上の位置）→ `h264_videotoolbox`、Windows は gdigrab → Media Foundation。いずれも Constrained Baseline、B-frame なし、GOP 1 秒、IDR ごとに SPS/PPS。stdout の Annex-B を access unit 単位に分割して Pion に渡す。Windows では ffmpeg を Job Object に入れて起動し、停止時に子孫プロセスごと終わらせる（PATH の ffmpeg が `.cmd` のラッパーだと、cmd.exe だけを止めても ffmpeg.exe が残るため）。
 制約: access unit の区切りが次フレーム到着で確定するため最大 1 フレーム遅延、PLI でキーフレームを要求できない（GOP 1 秒で代替）、ffmpeg が必要。1920x1080 の macOS では、ホスト側の遅延がプロセス内の経路より約 110ms 大きい（146ms 対 37ms）。
 `serve --test-pattern` で ffmpeg のテストパターンを流せる（ブラウザ側の切り分け用、どの OS でも ffmpeg を使う）。
 
