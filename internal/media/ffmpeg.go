@@ -76,6 +76,7 @@ func ffmpegEncoders(path string) []byte {
 // It is the first, simplest pipeline: capture and hardware encoding are
 // ffmpeg's job, and spareglass only splits access units for WebRTC.
 type ffmpegPipeline struct {
+	path string
 	args []string
 	fps  int
 
@@ -87,17 +88,14 @@ type ffmpegPipeline struct {
 // NewFFmpegPipeline runs ffmpeg with args; args must end in an H.264
 // Annex-B output to pipe:1. Exposed for tests and experiments.
 func NewFFmpegPipeline(args []string, fps int) (Pipeline, error) {
-	if _, err := FFmpegPath(); err != nil {
+	path, err := FFmpegPath()
+	if err != nil {
 		return nil, err
 	}
-	return &ffmpegPipeline{args: args, fps: fps}, nil
+	return &ffmpegPipeline{path: path, args: args, fps: fps}, nil
 }
 
 func (p *ffmpegPipeline) Run(ctx context.Context, out func(EncodedFrame) error) error {
-	path, err := FFmpegPath()
-	if err != nil {
-		return err
-	}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -107,16 +105,18 @@ func (p *ffmpegPipeline) Run(ctx context.Context, out func(EncodedFrame) error) 
 	ctx, p.cancel = context.WithCancel(ctx)
 	p.mu.Unlock()
 
-	cmd := exec.CommandContext(ctx, path, p.args...)
+	cmd := exec.CommandContext(ctx, p.path, p.args...)
 	var stderr tailBuffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
 	}
-	if err := cmd.Start(); err != nil {
+	release, err := startFFmpeg(cmd)
+	if err != nil {
 		return err
 	}
+	defer release()
 	readErr := ReadAccessUnits(stdout, p.fps, out)
 	stopped := p.isClosed() || parent.Err() != nil
 	if readErr != nil {
